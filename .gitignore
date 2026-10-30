@@ -16,6 +16,12 @@ logs/
 *.db-journal
 *.db-shm
 *.db-wal
+# Damaged databases set aside for salvage (x_data.db.corrupt-YYYY-MM-DD)
+*.db.corrupt-*
+
+# Weekly X API follower/following snapshots: personal, and not rebuildable.
+# Listed on its own so narrowing the blanket *.json above can't expose them.
+data/follower-snapshots/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

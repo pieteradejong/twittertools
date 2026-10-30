@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     # Archive owner, shown when the local data has no profile row (set in .env)
     LOCAL_USERNAME: str = "me"
     LOCAL_DISPLAY_NAME: str = "Me"
+
+    # Weekly follower review (src/follower_watch.py): stop a pull after this many
+    # accounts, so a bug can't run up the API bill ($0.001 per account returned)
+    FOLLOWER_WATCH_MAX_ACCOUNTS: int = 3000
     
     # ==================== Performance & Monitoring ====================
     # Performance Settings

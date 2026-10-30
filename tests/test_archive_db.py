@@ -110,6 +110,12 @@ def archives(tmp_path):
     return d
 
 
+@pytest.fixture(autouse=True)
+def no_real_api_snapshots(tmp_path, monkeypatch):
+    """build() also reads data/follower-snapshots/; keep the real ones out."""
+    monkeypatch.setattr(adb, "SNAPSHOTS_DIR", tmp_path / "no-snapshots")
+
+
 @pytest.fixture
 def db(tmp_path):
     return tmp_path / "archive.db"
@@ -634,7 +640,9 @@ def test_real_every_distinct_export_is_ingested(real_db):
         s.manifest()["archiveInfo"]["generationDate"]
         for s in adb.discover_sources(REAL)
     }
-    assert scalar(real_db, "SELECT COUNT(*) FROM snapshots") == len(dates)
+    assert scalar(
+        real_db, "SELECT COUNT(*) FROM snapshots WHERE source_kind <> 'api_json'"
+    ) == len(dates)
 
 
 @has_real

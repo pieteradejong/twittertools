@@ -127,6 +127,36 @@ python -m src.archive_db search 'sqlite'    # keyword search over everything you
 
 The schema is created by `src/archive_db.py`; its module docstring describes the design.
 
+## Weekly follower review
+
+X lets you request an archive export at most once every 30 days, and the export lists follower
+IDs without handles. For a weekly "who followed and unfollowed me", `src/follower_watch.py`
+reads your own followers and following from the X API. At X's owned-read rate of $0.001 per
+account returned, an account with ~1,000 followers + following costs about $1 per run. Check the
+current rate in the X Developer Console.
+
+```bash
+python -m src.follower_watch pull       # one snapshot -> data/follower-snapshots/<time>.json (paid)
+python -m src.follower_watch report     # newest vs previous snapshot: followed / unfollowed, with handles
+python -m src.follower_watch weekly     # pull + archive_db build + report
+scripts/weekly_followers.sh             # weekly + mail the report; meant for launchd or cron
+./test.sh followers                     # its test suite (offline, fake API)
+```
+
+- Credentials: OAuth 1.0a user context in `.env`, with the settings prefix:
+  `TWITTERTOOLS_TWITTER_API_KEY`, `TWITTERTOOLS_TWITTER_API_SECRET`,
+  `TWITTERTOOLS_TWITTER_ACCESS_TOKEN`, `TWITTERTOOLS_TWITTER_ACCESS_TOKEN_SECRET`.
+- Each pull is a JSON file in `data/follower-snapshots/` (gitignored). These files are the
+  history: back them up, because a past week can't be fetched again. `archive.db` reads them
+  next to the archive exports and can always be rebuilt.
+- A pull that stops early (rate limit, error, or the `FOLLOWER_WATCH_MAX_ACCOUNTS` cap,
+  default 3000) is kept but left out of change detection, so it never reads as a mass unfollow.
+- "Lost followers" includes accounts that were deactivated or suspended; neither the archive nor
+  the API tells these apart from an unfollow.
+- The wrapper mails through `mail-report` if one is on `PATH` (or set `MAIL_REPORT_BIN`). It
+  appends each run to `logs/follower_watch.log` and exits with the review's code: 0 ok,
+  1 error, 3 no credentials, 4 incomplete snapshot.
+
 ## Consolidating archive exports
 
 Each X export repeats most of the previous one, and X ships every export as a ~400 MB zip.
@@ -488,8 +518,10 @@ Logs are stored in `logs/download.log` and can be used for debugging or monitori
 ./test.sh archives   # archive-layout guards only
 ./test.sh db         # archive.db tests only
 ./test.sh consolidate # archive dedup tests only
-./test.sh all        # unit tests + legacy root-level test_*.py scripts
-./test.sh lint       # ruff + black --check (advisory, never fails the run)
+./test.sh followers  # weekly follower review + its shell wrapper (+ shellcheck, strict)
+./test.sh frontend   # TypeScript typecheck of frontend/ (skipped without node_modules)
+./test.sh all        # unit tests + legacy root-level test_*.py scripts + frontend
+./test.sh lint       # ruff + black --check + shellcheck (advisory, never fails the run)
 ./test.sh ci         # unit tests + advisory lint
 ./test.sh -k glob -x # extra args pass through to pytest
 ```
@@ -502,6 +534,8 @@ imports — they are excluded from the default run and reachable via `./test.sh 
 `archive_paths.latest_archive()` picks the newest export, that `enrich_likes.find_like_files()`
 actually finds it (this glob failed *silently* — loading zero likes and exiting 0 — when the
 archives moved), that no script hard-codes a dated export, and that archives stay gitignored.
+It also checks that follower snapshots and set-aside databases are ignored by rules of their own,
+not only by the blanket `*.json`.
 The checks that need real exports skip themselves when no `archives/` tree is present, so a
 fresh clone stays green.
 

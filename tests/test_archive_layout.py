@@ -90,3 +90,26 @@ def test_archives_are_gitignored():
         ["git", "check-ignore", "-q", "archives"], cwd=REPO_ROOT, check=False
     )
     assert r.returncode == 0, "archives/ is NOT gitignored — do not commit"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "data/follower-snapshots/2026-10-26T090000Z.json",
+        "data/follower-snapshots/2026-10-26T090000Z.json.tmp",
+        "data/x_data.db.corrupt-2026-10-29",
+    ],
+)
+def test_personal_data_ignored_by_its_own_rule(path):
+    """Follower snapshots hold every follower's handle; a set-aside database
+    holds the whole archive. Both must be ignored by a rule of their own, not
+    only by the blanket `*.json`, which is due to be narrowed (TODO.md)."""
+    import subprocess  # noqa: PLC0415
+
+    r = subprocess.run(
+        ["git", "check-ignore", "-v", "--no-index", path],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=False,
+    )
+    assert r.returncode == 0, f"{path} is NOT gitignored"
+    pattern = r.stdout.split("\t")[0].split(":", 2)[2]
+    assert pattern != "*.json", f"{path} is ignored only by the blanket *.json"

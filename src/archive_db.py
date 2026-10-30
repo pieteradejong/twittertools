@@ -1,17 +1,25 @@
 """
-Build `data/archive.db`: every X archive export under `archives/`, as snapshots.
+Build `data/archive.db`: every X archive export under `archives/`, and every
+X API follower snapshot under `data/follower-snapshots/`, as snapshots.
 
 Each export (unpacked folder or raw zip) becomes one row in `snapshots`, and its
 full follower / following / block / mute / like lists are stored against it.
+An API snapshot (written by `src.follower_watch pull`) carries only follower
+and following, plus each account's handle and name. `snapshot_coverage` records
+which relations a snapshot holds completely, and changes are computed per
+relation between consecutive snapshots that cover it. So an API snapshot never
+reads as "every block and mute removed".
+
 Follows, unfollows, and likes that appeared or disappeared are *derived* by
 views comparing consecutive snapshots, so they can never go stale. Liked tweet
 text is indexed with SQLite FTS5 for offline keyword search.
 
-The database is built only from `archives/`, so deleting it and rebuilding
-loses nothing.
+The database is built only from `archives/` and `data/follower-snapshots/`, so
+deleting it and rebuilding loses nothing. A db with an older schema version is
+rebuilt automatically by `build`.
 
 Usage:
-    python -m src.archive_db build            # ingest any export not yet in the db
+    python -m src.archive_db build            # ingest any export or snapshot not yet in the db
     python -m src.archive_db build --rebuild  # delete the db and ingest everything
     python -m src.archive_db stats
     python -m src.archive_db changes [--relation follower]
@@ -32,8 +40,14 @@ from typing import List, Optional, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHIVES_DIR = REPO_ROOT / "archives"
 DB_PATH = REPO_ROOT / "data" / "archive.db"
+SNAPSHOTS_DIR = REPO_ROOT / "data" / "follower-snapshots"
 
-SCHEMA_VERSION = 1
+# 2: snapshot_coverage, accounts, 'api_json' sources, per-relation pairing.
+SCHEMA_VERSION = 2
+
+# The JSON format src.follower_watch writes; bump it with any shape change.
+API_SNAPSHOT_FORMAT = "twittertools-follower-snapshot/1"
+API_RELATIONS = ("follower", "following")
 
 # manifest dataType -> relation stored in snapshot_accounts
 ACCOUNT_TYPES = {
@@ -61,9 +75,28 @@ CREATE TABLE IF NOT EXISTS snapshots (
     generated_at TEXT NOT NULL UNIQUE,   -- archiveInfo.generationDate, ISO-8601 UTC
     account_id   TEXT NOT NULL,          -- whose archive this is
     source_path  TEXT NOT NULL,          -- relative to the repo root
-    source_kind  TEXT NOT NULL CHECK (source_kind IN ('archive_dir', 'archive_zip')),
-    is_partial   INTEGER NOT NULL,       -- archiveInfo.isPartialArchive
+    source_kind  TEXT NOT NULL CHECK (source_kind IN ('archive_dir', 'archive_zip', 'api_json')),
+    is_partial   INTEGER NOT NULL,       -- archiveInfo.isPartialArchive, or an API pull cut short
     ingested_at  TEXT NOT NULL
+);
+
+-- Which relations a snapshot holds *completely*. Only covered relations take
+-- part in change detection: an archive covers all five (account relations
+-- only when not partial), an API snapshot covers follower/following when its
+-- pagination finished.
+CREATE TABLE IF NOT EXISTS snapshot_coverage (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+    relation    TEXT NOT NULL CHECK (relation IN ('follower', 'following', 'block', 'mute', 'like')),
+    PRIMARY KEY (snapshot_id, relation)
+) WITHOUT ROWID;
+
+-- Handle and name per account ID, newest API snapshot wins. Archives carry
+-- IDs only, so accounts seen only in archives have no row here.
+CREATE TABLE IF NOT EXISTS accounts (
+    account_id TEXT PRIMARY KEY,
+    username   TEXT,
+    name       TEXT,
+    seen_at    TEXT NOT NULL             -- generated_at of the snapshot it came from
 );
 
 -- Full account lists per snapshot. IDs are TEXT: they exceed 2^53.
@@ -114,45 +147,52 @@ CREATE TRIGGER IF NOT EXISTS tweets_fts_update AFTER UPDATE OF full_text ON twee
     INSERT INTO tweets_fts (rowid, full_text) VALUES (new.rowid, new.full_text);
 END;
 
--- Each complete snapshot next to the one before it. Partial exports are left
--- out: a missing file would read as everyone unfollowing.
+-- Per relation, each snapshot covering it next to the previous one that does.
+-- Partial snapshots cover no account relation, so they are left out: a
+-- missing file would read as everyone unfollowing.
 CREATE VIEW IF NOT EXISTS snapshot_pairs AS
 SELECT
-    id                                          AS snapshot_id,
-    generated_at,
-    LAG(id)           OVER (ORDER BY generated_at) AS prev_snapshot_id,
-    LAG(generated_at) OVER (ORDER BY generated_at) AS prev_generated_at
-FROM snapshots
-WHERE is_partial = 0;
+    c.relation,
+    s.id                                                              AS snapshot_id,
+    s.generated_at,
+    LAG(s.id)           OVER (PARTITION BY c.relation ORDER BY s.generated_at) AS prev_snapshot_id,
+    LAG(s.generated_at) OVER (PARTITION BY c.relation ORDER BY s.generated_at) AS prev_generated_at
+FROM snapshots s
+JOIN snapshot_coverage c ON c.snapshot_id = s.id
+WHERE c.relation <> 'like';
 
 -- Accounts that appeared in or disappeared from a relation between two
--- consecutive snapshots. relation='follower', change='removed' means an
--- unfollow OR a deactivated / suspended account; the archive can't tell.
+-- consecutive snapshots covering it. relation='follower', change='removed'
+-- means an unfollow OR a deactivated / suspended account; neither source can
+-- tell which.
 CREATE VIEW IF NOT EXISTS account_changes AS
 SELECT p.prev_generated_at AS since, p.generated_at AS until,
-       cur.relation, cur.account_id, 'added' AS change
+       p.relation, cur.account_id, 'added' AS change
 FROM snapshot_pairs p
-JOIN snapshot_accounts cur ON cur.snapshot_id = p.snapshot_id
+JOIN snapshot_accounts cur ON cur.snapshot_id = p.snapshot_id AND cur.relation = p.relation
 WHERE p.prev_snapshot_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM snapshot_accounts o
                   WHERE o.snapshot_id = p.prev_snapshot_id
-                    AND o.relation = cur.relation AND o.account_id = cur.account_id)
+                    AND o.relation = p.relation AND o.account_id = cur.account_id)
 UNION ALL
 SELECT p.prev_generated_at, p.generated_at,
-       old.relation, old.account_id, 'removed'
+       p.relation, old.account_id, 'removed'
 FROM snapshot_pairs p
-JOIN snapshot_accounts old ON old.snapshot_id = p.prev_snapshot_id
+JOIN snapshot_accounts old ON old.snapshot_id = p.prev_snapshot_id AND old.relation = p.relation
 WHERE NOT EXISTS (SELECT 1 FROM snapshot_accounts c
                   WHERE c.snapshot_id = p.snapshot_id
-                    AND c.relation = old.relation AND c.account_id = old.account_id);
+                    AND c.relation = p.relation AND c.account_id = old.account_id);
 
 -- Every saved tweet with the first and last snapshot it appeared in.
--- still_saved = present in the newest snapshot.
+-- still_saved = present in the newest snapshot that holds likes (API
+-- follower snapshots hold none, so they don't count).
 CREATE VIEW IF NOT EXISTS saved_tweets AS
 SELECT t.tweet_id, s.kind, t.full_text, t.url, t.created_at,
        MIN(sn.generated_at) AS first_seen,
        MAX(sn.generated_at) AS last_seen,
-       MAX(sn.generated_at) = (SELECT MAX(generated_at) FROM snapshots) AS still_saved
+       MAX(sn.generated_at) = (SELECT MAX(x.generated_at) FROM snapshots x
+                               JOIN snapshot_coverage xc
+                                 ON xc.snapshot_id = x.id AND xc.relation = 'like') AS still_saved
 FROM saves s
 JOIN tweets t     ON t.tweet_id = s.tweet_id
 JOIN snapshots sn ON sn.id = s.snapshot_id
@@ -206,6 +246,46 @@ def discover_sources(archives_dir: Path = ARCHIVES_DIR) -> List[ArchiveSource]:
     return found
 
 
+@dataclass
+class ApiSnapshotSource:
+    """One `src.follower_watch pull` result: a JSON file under data/follower-snapshots/."""
+
+    path: Path
+    kind: str = "api_json"
+
+    def load(self) -> dict:
+        """Parse and validate. Raises ArchiveError on anything unexpected."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ArchiveError(f"{self.path.name}: unreadable ({e})") from e
+        if data.get("format") != API_SNAPSHOT_FORMAT:
+            raise ArchiveError(
+                f"{self.path.name}: unknown format {data.get('format')!r}"
+            )
+        for key in ("generated_at", "account_id"):
+            if not data.get(key):
+                raise ArchiveError(f"{self.path.name}: missing {key}")
+        if not isinstance(data.get("complete"), dict):
+            raise ArchiveError(f"{self.path.name}: complete must be an object")
+        for rel in API_RELATIONS:
+            rows = data.get(rel)
+            if not isinstance(rows, list) or any(
+                not isinstance(r, dict) or not r.get("id") for r in rows
+            ):
+                raise ArchiveError(f"{self.path.name}: {rel} is not a list of accounts")
+        return data
+
+
+def discover_api_snapshots(
+    snapshots_dir: Path = SNAPSHOTS_DIR,
+) -> List[ApiSnapshotSource]:
+    """Every *.json under data/follower-snapshots/, oldest name first."""
+    if not snapshots_dir.is_dir():
+        return []
+    return [ApiSnapshotSource(p) for p in sorted(snapshots_dir.glob("*.json"))]
+
+
 def read_type(src: ArchiveSource, manifest: dict, data_type: str) -> List[dict]:
     """All entries of one data type across its part files, checked against the manifest."""
     spec = manifest["dataTypes"].get(data_type, {})
@@ -233,10 +313,29 @@ def snowflake_to_iso(tweet_id: str) -> Optional[str]:
 # --------------------------------------------------------------------------- #
 # Ingest
 # --------------------------------------------------------------------------- #
+class SchemaVersionError(Exception):
+    """The db was built by an older schema; `build` rebuilds it, nothing is lost."""
+
+
 def connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
+    # Check before running SCHEMA: CREATE ... IF NOT EXISTS would leave an old
+    # db's views in place and silently mix two schemas.
+    has_meta = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone()
+    if has_meta:
+        row = conn.execute(
+            "SELECT value FROM meta WHERE key='schema_version'"
+        ).fetchone()
+        if row and row[0] != str(SCHEMA_VERSION):
+            conn.close()
+            raise SchemaVersionError(
+                f"{db_path} has schema {row[0]}, this code needs {SCHEMA_VERSION}: "
+                "run `python -m src.archive_db build` (it rebuilds; nothing is lost)"
+            )
     conn.executescript(SCHEMA)
     conn.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
@@ -288,6 +387,12 @@ def ingest_source(conn: sqlite3.Connection, src: ArchiveSource) -> Optional[int]
                 "INSERT OR IGNORE INTO snapshot_accounts VALUES (?, ?, ?)",
                 ((sid, relation, r["accountId"]) for r in rows),
             )
+        # Likes always count (as before coverage existed); account relations
+        # only from a complete export.
+        covered = ["like"] + ([] if info.get("isPartialArchive") else list(accounts))
+        conn.executemany(
+            "INSERT INTO snapshot_coverage VALUES (?, ?)", ((sid, r) for r in covered)
+        )
         for like in likes:
             tid = like["tweetId"]
             # Newest snapshot wins the text, whatever order exports arrive in.
@@ -314,23 +419,98 @@ def ingest_source(conn: sqlite3.Connection, src: ArchiveSource) -> Optional[int]
     return sid
 
 
+def ingest_api_snapshot(
+    conn: sqlite3.Connection, src: ApiSnapshotSource
+) -> Optional[int]:
+    """Ingest one API follower snapshot in a single transaction. Returns the
+    snapshot id, or None if one with the same generated_at is already in the db."""
+    data = src.load()
+    generated_at = data["generated_at"]
+    if conn.execute(
+        "SELECT 1 FROM snapshots WHERE generated_at = ?", (generated_at,)
+    ).fetchone():
+        return None
+    complete = [r for r in API_RELATIONS if data["complete"].get(r) is True]
+
+    with conn:
+        cur = conn.execute(
+            """INSERT INTO snapshots
+               (generated_at, account_id, source_path, source_kind, is_partial, ingested_at)
+               VALUES (?, ?, ?, 'api_json', ?, ?)""",
+            (
+                generated_at,
+                str(data["account_id"]),
+                _rel(src.path),
+                int(len(complete) < len(API_RELATIONS)),
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        sid = cur.lastrowid
+        for relation in API_RELATIONS:
+            rows = data[relation]
+            conn.executemany(
+                "INSERT OR IGNORE INTO snapshot_accounts VALUES (?, ?, ?)",
+                ((sid, relation, str(r["id"])) for r in rows),
+            )
+            # Newest snapshot wins the handle, whatever order snapshots arrive in.
+            conn.executemany(
+                """INSERT INTO accounts (account_id, username, name, seen_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (account_id) DO UPDATE SET
+                       username = excluded.username,
+                       name = excluded.name,
+                       seen_at = excluded.seen_at
+                   WHERE excluded.seen_at > accounts.seen_at""",
+                (
+                    (str(r["id"]), r.get("username"), r.get("name"), generated_at)
+                    for r in rows
+                ),
+            )
+        conn.executemany(
+            "INSERT INTO snapshot_coverage VALUES (?, ?)", ((sid, r) for r in complete)
+        )
+    return sid
+
+
 def build(
-    db_path: Path = DB_PATH, archives_dir: Path = ARCHIVES_DIR, rebuild: bool = False
+    db_path: Path = DB_PATH,
+    archives_dir: Path = ARCHIVES_DIR,
+    rebuild: bool = False,
+    snapshots_dir: Optional[Path] = None,
 ) -> List[Tuple[str, str]]:
-    """Ingest every export not yet in the db. Returns (source, outcome) pairs."""
+    """Ingest every export and API snapshot not yet in the db. Returns
+    (source, outcome) pairs. A db with an older schema is rebuilt.
+
+    snapshots_dir defaults to SNAPSHOTS_DIR, read at call time so tests can
+    point it elsewhere."""
+    if snapshots_dir is None:
+        snapshots_dir = SNAPSHOTS_DIR
+    results = []
     if rebuild and db_path.exists():
         db_path.unlink()
-    conn = connect(db_path)
+    try:
+        conn = connect(db_path)
+    except SchemaVersionError:
+        db_path.unlink()
+        results.append((db_path.name, "rebuilt (older schema)"))
+        conn = connect(db_path)
     # Folders before zips, so an export present as both is read from the folder.
     sources = sorted(
         discover_sources(archives_dir), key=lambda s: s.kind != "archive_dir"
     )
-    results = []
     for src in sources:
         sid = ingest_source(conn, src)
         results.append(
             (
                 src.path.name,
+                "skipped (already ingested)" if sid is None else f"snapshot {sid}",
+            )
+        )
+    for api_src in discover_api_snapshots(snapshots_dir):
+        sid = ingest_api_snapshot(conn, api_src)
+        results.append(
+            (
+                api_src.path.name,
                 "skipped (already ingested)" if sid is None else f"snapshot {sid}",
             )
         )
@@ -386,6 +566,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     b = sub.add_parser("build", help="ingest new exports from archives/")
     b.add_argument("--rebuild", action="store_true", help="delete the db first")
     b.add_argument("--archives", type=Path, default=ARCHIVES_DIR)
+    b.add_argument(
+        "--snapshots",
+        type=Path,
+        default=None,
+        help=f"API snapshot folder (default {_rel(SNAPSHOTS_DIR)})",
+    )
     sub.add_parser("stats", help="counts per snapshot")
     c = sub.add_parser("changes", help="added/removed accounts between snapshots")
     c.add_argument(
@@ -397,11 +583,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     if args.cmd == "build":
-        for name, outcome in build(args.db, args.archives, args.rebuild):
+        for name, outcome in build(
+            args.db, args.archives, args.rebuild, args.snapshots
+        ):
             print(f"{outcome:<28} {name}")
         return 0
 
-    conn = connect(args.db)
+    try:
+        conn = connect(args.db)
+    except SchemaVersionError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     if args.cmd == "stats":
         print(
             f"{'snapshot':<26} {'source':<12} {'followers':>9} {'following':>9} "
