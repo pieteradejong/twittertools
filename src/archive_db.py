@@ -1,6 +1,7 @@
 """
-Build `data/archive.db`: every X archive export under `archives/`, and every
-X API follower snapshot under `data/follower-snapshots/`, as snapshots.
+Build `data/archive.db`: every X archive export under `archives/`, every X API
+follower snapshot under `data/follower-snapshots/`, and every bookmarks capture
+under `data/bookmark-captures/`, as snapshots.
 
 Each export (unpacked folder or raw zip) becomes one row in `snapshots`, and its
 full follower / following / block / mute / like lists are stored against it.
@@ -10,12 +11,16 @@ which relations a snapshot holds completely, and changes are computed per
 relation between consecutive snapshots that cover it. So an API snapshot never
 reads as "every block and mute removed".
 
+X exports don't include bookmarks. A bookmarks capture (a JSON file saved by
+`scripts/capture_bookmarks.js` from the logged-in bookmarks page) adds
+`saves` rows of kind 'bookmark', and the author handle the export lacks.
+
 Follows, unfollows, and likes that appeared or disappeared are *derived* by
 views comparing consecutive snapshots, so they can never go stale. Liked tweet
 text is indexed with SQLite FTS5 for offline keyword search.
 
-The database is built only from `archives/` and `data/follower-snapshots/`, so
-deleting it and rebuilding loses nothing. A db with an older schema version is
+The database is built only from `archives/`, `data/follower-snapshots/` and
+`data/bookmark-captures/`, so deleting it and rebuilding loses nothing. A db with an older schema version is
 rebuilt automatically by `build`.
 
 Usage:
@@ -24,6 +29,8 @@ Usage:
     python -m src.archive_db stats
     python -m src.archive_db changes [--relation follower]
     python -m src.archive_db search "query" [--limit 20]
+
+Semantic search and topics over the same saved tweets: `src.search`, `src.topics`.
 """
 from __future__ import annotations
 
@@ -41,13 +48,21 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 ARCHIVES_DIR = REPO_ROOT / "archives"
 DB_PATH = REPO_ROOT / "data" / "archive.db"
 SNAPSHOTS_DIR = REPO_ROOT / "data" / "follower-snapshots"
+BOOKMARKS_DIR = REPO_ROOT / "data" / "bookmark-captures"
 
 # 2: snapshot_coverage, accounts, 'api_json' sources, per-relation pairing.
-SCHEMA_VERSION = 2
+# 3: 'bookmark_json' sources, 'bookmark' coverage, tweets.author.
+SCHEMA_VERSION = 3
 
 # The JSON format src.follower_watch writes; bump it with any shape change.
 API_SNAPSHOT_FORMAT = "twittertools-follower-snapshot/1"
 API_RELATIONS = ("follower", "following")
+
+# The JSON format scripts/capture_bookmarks.js writes; bump it with any shape change.
+BOOKMARK_CAPTURE_FORMAT = "twittertools-bookmark-capture/1"
+
+# Relations that are saved tweets, not accounts.
+SAVE_KINDS = ("like", "bookmark")
 
 # manifest dataType -> relation stored in snapshot_accounts
 ACCOUNT_TYPES = {
@@ -75,7 +90,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     generated_at TEXT NOT NULL UNIQUE,   -- archiveInfo.generationDate, ISO-8601 UTC
     account_id   TEXT NOT NULL,          -- whose archive this is
     source_path  TEXT NOT NULL,          -- relative to the repo root
-    source_kind  TEXT NOT NULL CHECK (source_kind IN ('archive_dir', 'archive_zip', 'api_json')),
+    source_kind  TEXT NOT NULL CHECK (source_kind IN ('archive_dir', 'archive_zip', 'api_json', 'bookmark_json')),
     is_partial   INTEGER NOT NULL,       -- archiveInfo.isPartialArchive, or an API pull cut short
     ingested_at  TEXT NOT NULL
 );
@@ -83,10 +98,11 @@ CREATE TABLE IF NOT EXISTS snapshots (
 -- Which relations a snapshot holds *completely*. Only covered relations take
 -- part in change detection: an archive covers all five (account relations
 -- only when not partial), an API snapshot covers follower/following when its
--- pagination finished.
+-- pagination finished, a bookmarks capture covers 'bookmark' when it scrolled
+-- to the end.
 CREATE TABLE IF NOT EXISTS snapshot_coverage (
     snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
-    relation    TEXT NOT NULL CHECK (relation IN ('follower', 'following', 'block', 'mute', 'like')),
+    relation    TEXT NOT NULL CHECK (relation IN ('follower', 'following', 'block', 'mute', 'like', 'bookmark')),
     PRIMARY KEY (snapshot_id, relation)
 ) WITHOUT ROWID;
 
@@ -109,17 +125,19 @@ CREATE TABLE IF NOT EXISTS snapshot_accounts (
 CREATE INDEX IF NOT EXISTS snapshot_accounts_by_account
     ON snapshot_accounts (account_id, relation);
 
--- One row per distinct tweet ever liked. Text comes from the newest snapshot
--- that contained the tweet (text_snapshot_id).
+-- One row per distinct tweet ever liked or bookmarked. Text comes from the
+-- newest export that contained the tweet (text_snapshot_id); a bookmarks
+-- capture only fills text that is missing.
 CREATE TABLE IF NOT EXISTS tweets (
     tweet_id         TEXT PRIMARY KEY,
     full_text        TEXT,
     url              TEXT,
     created_at       TEXT,               -- derived from the Snowflake ID; NULL if pre-2010
+    author           TEXT,               -- handle; only bookmarks captures carry it
     text_snapshot_id INTEGER NOT NULL REFERENCES snapshots(id)
 );
 
--- Which snapshot contained which like. Room for 'bookmark' later (ROADMAP 2.7).
+-- Which snapshot contained which like or bookmark.
 CREATE TABLE IF NOT EXISTS saves (
     snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
     kind        TEXT NOT NULL CHECK (kind IN ('like', 'bookmark')),
@@ -159,7 +177,7 @@ SELECT
     LAG(s.generated_at) OVER (PARTITION BY c.relation ORDER BY s.generated_at) AS prev_generated_at
 FROM snapshots s
 JOIN snapshot_coverage c ON c.snapshot_id = s.id
-WHERE c.relation <> 'like';
+WHERE c.relation NOT IN ('like', 'bookmark');
 
 -- Accounts that appeared in or disappeared from a relation between two
 -- consecutive snapshots covering it. relation='follower', change='removed'
@@ -183,16 +201,17 @@ WHERE NOT EXISTS (SELECT 1 FROM snapshot_accounts c
                   WHERE c.snapshot_id = p.snapshot_id
                     AND c.relation = p.relation AND c.account_id = old.account_id);
 
--- Every saved tweet with the first and last snapshot it appeared in.
--- still_saved = present in the newest snapshot that holds likes (API
--- follower snapshots hold none, so they don't count).
+-- Every saved tweet, per kind, with the first and last snapshot it appeared in.
+-- still_saved = present in the newest snapshot that fully covers that kind
+-- (an API follower snapshot or a partial bookmarks capture doesn't count).
+-- NULL when no snapshot covers the kind completely.
 CREATE VIEW IF NOT EXISTS saved_tweets AS
-SELECT t.tweet_id, s.kind, t.full_text, t.url, t.created_at,
+SELECT t.tweet_id, s.kind, t.full_text, t.url, t.created_at, t.author,
        MIN(sn.generated_at) AS first_seen,
        MAX(sn.generated_at) AS last_seen,
        MAX(sn.generated_at) = (SELECT MAX(x.generated_at) FROM snapshots x
                                JOIN snapshot_coverage xc
-                                 ON xc.snapshot_id = x.id AND xc.relation = 'like') AS still_saved
+                                 ON xc.snapshot_id = x.id AND xc.relation = s.kind) AS still_saved
 FROM saves s
 JOIN tweets t     ON t.tweet_id = s.tweet_id
 JOIN snapshots sn ON sn.id = s.snapshot_id
@@ -284,6 +303,42 @@ def discover_api_snapshots(
     if not snapshots_dir.is_dir():
         return []
     return [ApiSnapshotSource(p) for p in sorted(snapshots_dir.glob("*.json"))]
+
+
+@dataclass
+class BookmarkCaptureSource:
+    """One `scripts/capture_bookmarks.js` result: a JSON file under data/bookmark-captures/."""
+
+    path: Path
+    kind: str = "bookmark_json"
+
+    def load(self) -> dict:
+        """Parse and validate. Raises ArchiveError on anything unexpected."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ArchiveError(f"{self.path.name}: unreadable ({e})") from e
+        if data.get("format") != BOOKMARK_CAPTURE_FORMAT:
+            raise ArchiveError(
+                f"{self.path.name}: unknown format {data.get('format')!r}"
+            )
+        if not data.get("captured_at"):
+            raise ArchiveError(f"{self.path.name}: missing captured_at")
+        rows = data.get("tweets")
+        if not isinstance(rows, list) or any(
+            not isinstance(r, dict) or not str(r.get("id", "")).isdigit() for r in rows
+        ):
+            raise ArchiveError(f"{self.path.name}: tweets is not a list of tweets")
+        return data
+
+
+def discover_bookmark_captures(
+    captures_dir: Path = BOOKMARKS_DIR,
+) -> List[BookmarkCaptureSource]:
+    """Every *.json under data/bookmark-captures/, oldest name first."""
+    if not captures_dir.is_dir():
+        return []
+    return [BookmarkCaptureSource(p) for p in sorted(captures_dir.glob("*.json"))]
 
 
 def read_type(src: ArchiveSource, manifest: dict, data_type: str) -> List[dict]:
@@ -472,19 +527,80 @@ def ingest_api_snapshot(
     return sid
 
 
+def ingest_bookmark_capture(
+    conn: sqlite3.Connection, src: BookmarkCaptureSource
+) -> Optional[int]:
+    """Ingest one bookmarks capture in a single transaction. Returns the
+    snapshot id, or None if one with the same captured_at is already in the db."""
+    data = src.load()
+    generated_at = data["captured_at"]
+    if conn.execute(
+        "SELECT 1 FROM snapshots WHERE generated_at = ?", (generated_at,)
+    ).fetchone():
+        return None
+    # The capture doesn't know whose bookmarks they are; the archives do.
+    owner = conn.execute(
+        """SELECT account_id FROM snapshots WHERE source_kind <> 'bookmark_json'
+           ORDER BY generated_at DESC LIMIT 1"""
+    ).fetchone()
+    complete = data.get("complete") is True
+
+    with conn:
+        cur = conn.execute(
+            """INSERT INTO snapshots
+               (generated_at, account_id, source_path, source_kind, is_partial, ingested_at)
+               VALUES (?, ?, ?, 'bookmark_json', ?, ?)""",
+            (
+                generated_at,
+                owner[0] if owner else "unknown",
+                _rel(src.path),
+                int(not complete),
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        sid = cur.lastrowid
+        for r in data["tweets"]:
+            tid = str(r["id"])
+            # An export's text wins over a capture's; the author only a capture has.
+            conn.execute(
+                """INSERT INTO tweets (tweet_id, full_text, url, created_at, author, text_snapshot_id)
+                   VALUES (:tid, :text, :url, :created, :author, :sid)
+                   ON CONFLICT (tweet_id) DO UPDATE SET
+                       full_text = COALESCE(tweets.full_text, excluded.full_text),
+                       author = COALESCE(excluded.author, tweets.author)""",
+                {
+                    "tid": tid,
+                    "text": r.get("text"),
+                    "url": f"https://x.com/i/status/{tid}",
+                    "created": snowflake_to_iso(tid),
+                    "author": r.get("author"),
+                    "sid": sid,
+                },
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO saves VALUES (?, 'bookmark', ?)", (sid, tid)
+            )
+        if complete:
+            conn.execute("INSERT INTO snapshot_coverage VALUES (?, 'bookmark')", (sid,))
+    return sid
+
+
 def build(
     db_path: Path = DB_PATH,
     archives_dir: Path = ARCHIVES_DIR,
     rebuild: bool = False,
     snapshots_dir: Optional[Path] = None,
+    bookmarks_dir: Optional[Path] = None,
 ) -> List[Tuple[str, str]]:
-    """Ingest every export and API snapshot not yet in the db. Returns
-    (source, outcome) pairs. A db with an older schema is rebuilt.
+    """Ingest every export, API snapshot and bookmarks capture not yet in the
+    db. Returns (source, outcome) pairs. A db with an older schema is rebuilt.
 
-    snapshots_dir defaults to SNAPSHOTS_DIR, read at call time so tests can
-    point it elsewhere."""
+    snapshots_dir and bookmarks_dir default to SNAPSHOTS_DIR and BOOKMARKS_DIR,
+    read at call time so tests can point them elsewhere."""
     if snapshots_dir is None:
         snapshots_dir = SNAPSHOTS_DIR
+    if bookmarks_dir is None:
+        bookmarks_dir = BOOKMARKS_DIR
     results = []
     if rebuild and db_path.exists():
         db_path.unlink()
@@ -514,6 +630,15 @@ def build(
                 "skipped (already ingested)" if sid is None else f"snapshot {sid}",
             )
         )
+    # After the exports, so a capture's text never displaces an export's.
+    for bm_src in discover_bookmark_captures(bookmarks_dir):
+        sid = ingest_bookmark_capture(conn, bm_src)
+        results.append(
+            (
+                bm_src.path.name,
+                "skipped (already ingested)" if sid is None else f"snapshot {sid}",
+            )
+        )
     conn.close()
     return results
 
@@ -528,7 +653,8 @@ def stats(conn: sqlite3.Connection) -> List[sqlite3.Row]:
                   SUM(a.relation = 'following') AS following,
                   SUM(a.relation = 'block')     AS blocks,
                   SUM(a.relation = 'mute')      AS mutes,
-                  (SELECT COUNT(*) FROM saves s WHERE s.snapshot_id = sn.id AND s.kind = 'like') AS likes
+                  (SELECT COUNT(*) FROM saves s WHERE s.snapshot_id = sn.id AND s.kind = 'like') AS likes,
+                  (SELECT COUNT(*) FROM saves s WHERE s.snapshot_id = sn.id AND s.kind = 'bookmark') AS bookmarks
            FROM snapshots sn
            LEFT JOIN snapshot_accounts a ON a.snapshot_id = sn.id
            GROUP BY sn.id ORDER BY sn.generated_at"""
@@ -572,19 +698,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         default=None,
         help=f"API snapshot folder (default {_rel(SNAPSHOTS_DIR)})",
     )
+    b.add_argument(
+        "--bookmarks",
+        type=Path,
+        default=None,
+        help=f"bookmarks capture folder (default {_rel(BOOKMARKS_DIR)})",
+    )
     sub.add_parser("stats", help="counts per snapshot")
     c = sub.add_parser("changes", help="added/removed accounts between snapshots")
     c.add_argument(
         "--relation", default="follower", choices=sorted(ACCOUNT_TYPES.values())
     )
-    s = sub.add_parser("search", help="keyword search over liked tweets")
+    s = sub.add_parser("search", help="keyword search over liked and bookmarked tweets")
     s.add_argument("query")
     s.add_argument("--limit", type=int, default=20)
     args = ap.parse_args(argv)
 
     if args.cmd == "build":
         for name, outcome in build(
-            args.db, args.archives, args.rebuild, args.snapshots
+            args.db, args.archives, args.rebuild, args.snapshots, args.bookmarks
         ):
             print(f"{outcome:<28} {name}")
         return 0
@@ -596,13 +728,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     if args.cmd == "stats":
         print(
-            f"{'snapshot':<26} {'source':<12} {'followers':>9} {'following':>9} "
-            f"{'blocks':>6} {'mutes':>5} {'likes':>6}"
+            f"{'snapshot':<26} {'source':<13} {'followers':>9} {'following':>9} "
+            f"{'blocks':>6} {'mutes':>5} {'likes':>6} {'bookmarks':>9}"
         )
         for r in stats(conn):
             print(
-                f"{r['generated_at']:<26} {r['source_kind']:<12} {r['followers']:>9} "
-                f"{r['following']:>9} {r['blocks']:>6} {r['mutes']:>5} {r['likes']:>6}"
+                f"{r['generated_at']:<26} {r['source_kind']:<13} {r['followers']:>9} "
+                f"{r['following']:>9} {r['blocks']:>6} {r['mutes']:>5} {r['likes']:>6} "
+                f"{r['bookmarks']:>9}"
             )
     elif args.cmd == "changes":
         print(f"{'since':<26} {'until':<26} {'added':>6} {'removed':>7}")

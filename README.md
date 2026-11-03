@@ -121,11 +121,76 @@ Every X archive export you drop into `archives/` (zip or unpacked) becomes a dat
 ```bash
 python -m src.archive_db build              # ingest new exports
 python -m src.archive_db changes            # followers gained/lost between snapshots
-python -m src.archive_db search 'sqlite'    # keyword search over everything you've liked
+python -m src.archive_db search 'sqlite'    # keyword search over everything you've liked or bookmarked
 ./test.sh db                                # its test suite
 ```
 
 The schema is created by `src/archive_db.py`; its module docstring describes the design.
+
+## Search and topics over likes and bookmarks
+
+Find a tweet you liked or bookmarked by what it was *about*, not only by its words, and see the
+topics your saves fall into. Everything runs locally: embeddings and topic names come from
+[Ollama](https://ollama.com) on your machine, and `src/embeddings.py` refuses any Ollama URL that
+isn't loopback.
+
+```mermaid
+flowchart LR
+    AR[archives/<br/>X exports: likes] --> DB[(data/archive.db<br/>tweets, saves, FTS5)]
+    BC[data/bookmark-captures/<br/>scripts/capture_bookmarks.js] --> DB
+    DB --> EM[src/embeddings.py<br/>Ollama nomic-embed-text]
+    EM --> C[(data/search.sqlite<br/>vector cache + topic runs)]
+    C --> S[src/search.py<br/>cosine + bm25, fused by RRF]
+    DB --> S
+    C --> T[src/topics.py<br/>k-means, c-TF-IDF, local LLM names]
+    T --> C
+    T --> R[data/private-reports/<br/>topics report, mode 600]
+```
+
+```bash
+ollama pull nomic-embed-text                 # once; plus an LLM for topic names (TOPIC_LLM_MODEL)
+python -m src.search embed                   # embed new saved tweets (cached; re-runs are fast)
+python -m src.search "learning languages as an adult"
+python -m src.search "rust" --kind bookmark --since 2025 --topic 3
+python -m src.search 'sqlite NOT postgres' --keyword   # FTS5 syntax, no embeddings
+python -m src.topics build                   # cluster + name topics (--k N, --no-llm)
+python -m src.topics list                    # topics of the newest run
+python -m src.topics report                  # markdown report with a mermaid chart, mode 600
+./test.sh search                             # offline tests (stub embeddings)
+```
+
+How it works:
+
+- **Search** ranks every saved tweet by cosine similarity to the query (nomic-embed-text with its
+  `search_document:` / `search_query:` prefixes), ranks keyword matches by bm25, and fuses the two
+  with reciprocal rank fusion. Exact names still surface, and so do tweets that say the same
+  thing in other words. If Ollama is down, you get keyword results and a note.
+- **Topics** are clusters of `clustering:` embeddings (spherical k-means, k chosen by silhouette),
+  described by class-based TF-IDF words and named by a local LLM from the tweets nearest each
+  cluster's centre. It is the BERTopic recipe without its dependencies.
+- **Bookmarks** aren't in X exports. Open `scripts/capture_bookmarks.js`, read it, and follow its
+  header: it records what x.com loads while you scroll your bookmarks and saves a local JSON file.
+  It never reads cookies or tokens and makes no requests of its own. Put the file in
+  `data/bookmark-captures/` and run `python -m src.archive_db build`.
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Page as x.com (logged in)
+    participant Snip as capture_bookmarks.js
+    You->>Page: open /home, paste the snippet
+    You->>Page: click Bookmarks, twBookmarks.scroll()
+    loop until X returns no more tweets
+        Page->>Page: loads the next page of bookmarks
+        Snip-->>Snip: reads that response, keeps id, text, author
+    end
+    Snip->>You: bookmarks-<time>.json (local download)
+    You->>You: move it to data/bookmark-captures/, run archive_db build
+```
+
+Settings (`.env`, `TWITTERTOOLS_` prefix): `OLLAMA_URL` (default `http://127.0.0.1:11434`),
+`EMBED_MODEL` (`nomic-embed-text`), `TOPIC_LLM_MODEL`. Captures, the cache and the reports are
+gitignored; captures can't be re-made for past dates, so back them up.
 
 ## Weekly follower review
 
@@ -519,6 +584,7 @@ Logs are stored in `logs/download.log` and can be used for debugging or monitori
 ./test.sh db         # archive.db tests only
 ./test.sh consolidate # archive dedup tests only
 ./test.sh followers  # weekly follower review + its shell wrapper (+ shellcheck, strict)
+./test.sh search     # semantic search, topics, bookmarks capture snippet (no Ollama needed)
 ./test.sh frontend   # TypeScript typecheck of frontend/ (skipped without node_modules)
 ./test.sh all        # unit tests + legacy root-level test_*.py scripts + frontend
 ./test.sh lint       # ruff + black --check + shellcheck (advisory, never fails the run)

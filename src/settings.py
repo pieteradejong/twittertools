@@ -126,6 +126,13 @@ class Settings(BaseSettings):
     # Weekly follower review (src/follower_watch.py): stop a pull after this many
     # accounts, so a bug can't run up the API bill ($0.001 per account returned)
     FOLLOWER_WATCH_MAX_ACCOUNTS: int = 3000
+
+    # Semantic search and topics (src/search.py, src/topics.py): a local Ollama
+    # only; src/embeddings.py refuses a non-loopback URL
+    OLLAMA_URL: str = "http://127.0.0.1:11434"
+    EMBED_MODEL: str = "nomic-embed-text"
+    # qwen3.6:35b-a3b-coding produced no tokens on Ollama's MLX runner (2026-10-30)
+    TOPIC_LLM_MODEL: str = "qwen3.8:27b"
     
     # ==================== Performance & Monitoring ====================
     # Performance Settings

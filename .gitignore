@@ -23,6 +23,11 @@ logs/
 # Listed on its own so narrowing the blanket *.json above can't expose them.
 data/follower-snapshots/
 
+# Bookmarks captures (scripts/capture_bookmarks.js): personal, and not rebuildable.
+data/bookmark-captures/
+# Topic reports (python -m src.topics report) quote tweet text.
+data/private-reports/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -254,6 +259,10 @@ node_modules/
 # phone-number.js). Consolidated 2026-09-06, see ARCHIVE_CONSOLIDATION_2026-09-06.md
 /archives/
 
+# Locked originals of the same exports (dotfiles D51, DECISIONS.md 33): never commit.
+/originals_read_only/
+/ORIGINALS.md
+
 # --- added 2026-10-19: project records stay local ---
 # They hold personal facts about the archive owner and this repo is public, so
 # only code is committed. Backed up via ~/docs/.backup/dev-includes.txt.
@@ -263,6 +272,7 @@ node_modules/
 /ROADMAP.md
 /DOCUMENTATION.md
 /ARCHIVE_*.md
+/SEARCH.md
 /CLAUDE.md
 /TODO.md
 

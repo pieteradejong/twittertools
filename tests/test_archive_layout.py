@@ -98,11 +98,15 @@ def test_archives_are_gitignored():
         "data/follower-snapshots/2026-10-26T090000Z.json",
         "data/follower-snapshots/2026-10-26T090000Z.json.tmp",
         "data/x_data.db.corrupt-2026-10-29",
+        "data/bookmark-captures/bookmarks-2026-10-30T120000000Z.json",
+        "data/private-reports/topics-2026-10-30.md",
+        "data/search.sqlite",
     ],
 )
 def test_personal_data_ignored_by_its_own_rule(path):
-    """Follower snapshots hold every follower's handle; a set-aside database
-    holds the whole archive. Both must be ignored by a rule of their own, not
+    """Follower snapshots hold every follower's handle, a set-aside database
+    the whole archive, bookmarks captures and topic reports tweet text, the
+    search cache vectors of it. Each must be ignored by a rule of its own, not
     only by the blanket `*.json`, which is due to be narrowed (TODO.md)."""
     import subprocess  # noqa: PLC0415
 

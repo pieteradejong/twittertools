@@ -8,6 +8,10 @@
 #   ./test.sh consolidate  only the archive dedup tests (tests/test_consolidate_archives.py)
 #   ./test.sh followers    weekly follower review: src/follower_watch.py, the API-snapshot
 #                          side of archive.db, scripts/weekly_followers.sh (+ shellcheck, strict)
+#   ./test.sh search       semantic search, topics, the bookmarks capture snippet
+#                          (stub embeddings, no Ollama; the snippet test needs node)
+#   ./test.sh integration  live checks against the local Ollama and the real archive.db
+#                          (read-only; temp cache). Fails fast if Ollama is down.
 #   ./test.sh frontend     TypeScript typecheck of frontend/ (skipped without node_modules)
 #   ./test.sh lint         ruff + black --check + shellcheck (advisory, never fails the run)
 #   ./test.sh ci           unit tests + lint, lint advisory
@@ -101,6 +105,18 @@ run_followers() {
   fi
 }
 
+# Opt-in: needs Ollama with EMBED_MODEL and TOPIC_LLM_MODEL pulled. The LLM
+# test can take minutes while a large model loads.
+run_integration() {
+  echo "==> integration tests (live Ollama)"
+  local url="${TWITTERTOOLS_OLLAMA_URL:-http://127.0.0.1:11434}"
+  if ! curl -fsS --max-time 5 "$url/api/version" >/dev/null; then
+    echo "error: Ollama not reachable at $url (start the Ollama app or: ollama serve)" >&2
+    return 1
+  fi
+  TWITTERTOOLS_LIVE=1 "$PY" -m pytest tests/integration -p no:warnings "$@"
+}
+
 run_frontend() {
   echo "==> frontend typecheck"
   if [[ ! -d frontend/node_modules ]]; then
@@ -116,6 +132,9 @@ case "$CMD" in
   db)       "$PY" -m pytest tests/test_archive_db.py -p no:warnings "$@" ;;
   consolidate) "$PY" -m pytest tests/test_consolidate_archives.py -p no:warnings "$@" ;;
   followers) run_followers "$@" ;;
+  search)   "$PY" -m pytest tests/test_embeddings.py tests/test_search.py tests/test_topics.py \
+              tests/test_capture_bookmarks.py -p no:warnings "$@" ;;
+  integration) run_integration "$@" ;;
   frontend) run_frontend ;;
   legacy)   run_legacy "$@" ;;
   lint)     run_lint ;;
