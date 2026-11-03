@@ -113,6 +113,14 @@ The application will be available at:
 * Backend API: http://localhost:8000
 * API Documentation: http://localhost:8000/docs
 
+The frontend calls a relative `/api` (`frontend/src/api.ts`), and Vite proxies it to the backend.
+If port 8000 is taken, run the backend elsewhere and point the proxy at it:
+
+```bash
+python -m uvicorn src.main:app --port 8011
+cd frontend && TWITTERTOOLS_API_URL=http://127.0.0.1:8011 npm run dev
+```
+
 ## Local archive database
 
 Every X archive export you drop into `archives/` (zip or unpacked) becomes a dated snapshot in
