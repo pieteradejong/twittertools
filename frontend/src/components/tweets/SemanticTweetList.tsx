@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 import { useState, useEffect } from 'react';
 import { TweetListBase, type TweetData } from './TweetListBase';
 
@@ -32,7 +32,7 @@ export function SemanticTweetList({ isActive }: SemanticTweetListProps) {
   const { data: topicsData } = useQuery({
     queryKey: ['topics'],
     queryFn: async () => {
-      const { data } = await axios.get<{ topics: Topic[] }>('http://localhost:8000/api/likes/topics');
+      const { data } = await api.get<{ topics: Topic[] }>('/likes/topics');
       return data.topics;
     },
     enabled: isActive,
@@ -44,18 +44,18 @@ export function SemanticTweetList({ isActive }: SemanticTweetListProps) {
     const offset = page * limit;
     
     if (filterMode === 'search' && searchQuery.trim()) {
-      const { data } = await axios.get<TweetData[]>('http://localhost:8000/api/likes/search', {
+      const { data } = await api.get<TweetData[]>('/likes/search', {
         params: { query: searchQuery.trim(), limit }
       });
       return data;
     } else if (filterMode === 'topic' && selectedTopic) {
-      const { data } = await axios.get<TweetData[]>(`http://localhost:8000/api/likes/by-topic/${selectedTopic}`, {
+      const { data } = await api.get<TweetData[]>(`/likes/by-topic/${selectedTopic}`, {
         params: { limit, offset, min_score: minScore }
       });
       return data;
     } else {
       // Default to regular likes
-      const { data } = await axios.get<TweetData[]>(`http://localhost:8000/api/likes?limit=${limit}&offset=${offset}`);
+      const { data } = await api.get<TweetData[]>(`/likes?limit=${limit}&offset=${offset}`);
       return data.filter((tweet: TweetData & { status?: string }) => tweet.status === undefined || tweet.status === 'published');
     }
   };
@@ -71,7 +71,7 @@ export function SemanticTweetList({ isActive }: SemanticTweetListProps) {
   // Trigger classification
   const { mutate: runClassification, isPending: isClassifying } = useMutation({
     mutationFn: async () => {
-      await axios.post('http://localhost:8000/api/classify/run');
+      await api.post('/classify/run');
     },
     onSuccess: () => {
       // Refetch topics and tweets after classification

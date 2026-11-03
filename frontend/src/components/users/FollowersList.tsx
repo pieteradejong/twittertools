@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 import { ProfileLinkWithOptions } from '../common/ProfileLink';
 
 interface Follower {
@@ -24,8 +24,8 @@ interface FollowersResponse {
 }
 
 async function fetchFollowers(limit: number = 100, offset: number = 0) {
-  const { data } = await axios.get<FollowersResponse>(
-    `http://localhost:8000/api/followers?limit=${limit}&offset=${offset}`
+  const { data } = await api.get<FollowersResponse>(
+    `/followers?limit=${limit}&offset=${offset}`
   );
   return data;
 }

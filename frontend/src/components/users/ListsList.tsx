@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 
 interface TwitterList {
   id: string;
@@ -25,19 +25,19 @@ interface ListsResponse {
 async function fetchLists(page: number = 0) {
   const limit = 20;
   const offset = page * limit;
-  const { data } = await axios.get<ListsResponse>(`http://localhost:8000/api/lists?limit=${limit}&offset=${offset}`);
+  const { data } = await api.get<ListsResponse>(`/lists?limit=${limit}&offset=${offset}`);
   return data.lists;
 }
 
 async function runListEnrichment() {
-  const { data } = await axios.post('http://localhost:8000/api/lists/enrichment/run', null, {
+  const { data } = await api.post('/lists/enrichment/run', null, {
     params: { limit: 10, delay: 1.0 }
   });
   return data;
 }
 
 async function fetchEnrichmentStats() {
-  const { data } = await axios.get('http://localhost:8000/api/lists/enrichment/stats');
+  const { data } = await api.get('/lists/enrichment/stats');
   return data;
 }
 

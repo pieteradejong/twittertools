@@ -3,7 +3,7 @@ import { Layout } from "./components/layout/Layout";
 import { Sidebar } from "./components/layout/Sidebar";
 import { MainContent } from "./components/layout/MainContent";
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from './api';
 
 interface ProfileData {
   user_id: string;
@@ -26,7 +26,7 @@ interface ProfileData {
 }
 
 async function fetchProfile() {
-  const { data } = await axios.get<ProfileData>('http://localhost:8000/api/profile');
+  const { data } = await api.get<ProfileData>('/profile');
   return data;
 }
 

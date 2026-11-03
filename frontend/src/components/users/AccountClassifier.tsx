@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 // Note: Using placeholder icons - install @heroicons/react for proper icons
 // import { UserGroupIcon, TagIcon, SparklesIcon } from '@heroicons/react/24/outline';
 
@@ -55,14 +55,14 @@ export function AccountClassifier({ isActive }: AccountClassifierProps) {
   // Fetch available methods
   const { data: methodsData } = useQuery({
     queryKey: ['classification-methods'],
-    queryFn: () => axios.get('http://localhost:8000/api/accounts/classification-methods').then(res => res.data),
+    queryFn: () => api.get('/accounts/classification-methods').then(res => res.data),
     enabled: isActive,
   });
 
   // Classify accounts mutation
   const classifyMutation = useMutation({
     mutationFn: async (params: { method: string; limit?: number }) => {
-      const response = await axios.post('http://localhost:8000/api/accounts/classify', params);
+      const response = await api.post('/accounts/classify', params);
       return response.data;
     },
   });
@@ -75,7 +75,7 @@ export function AccountClassifier({ isActive }: AccountClassifierProps) {
       max_lists: number;
       limit?: number;
     }) => {
-      const response = await axios.post('http://localhost:8000/api/accounts/suggest-lists', params);
+      const response = await api.post('/accounts/suggest-lists', params);
       return response.data;
     },
   });

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 import { Tweet } from '../tweets/Tweet';
 
 interface ReplyData {
@@ -23,7 +23,7 @@ interface ReplyData {
 }
 
 async function fetchReplies() {
-  const { data } = await axios.get<ReplyData[]>('http://localhost:8000/api/replies/zero-engagement');
+  const { data } = await api.get<ReplyData[]>('/replies/zero-engagement');
   return data;
 }
 

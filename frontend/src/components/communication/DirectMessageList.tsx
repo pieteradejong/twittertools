@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 
 interface DirectMessage {
   message_id: string;
@@ -19,7 +19,7 @@ interface DirectMessageListProps {
 async function fetchDirectMessages(page: number = 0) {
   const limit = 20;
   const offset = page * limit;
-  const { data } = await axios.get<DirectMessage[]>(`http://localhost:8000/api/direct-messages?limit=${limit}&offset=${offset}`);
+  const { data } = await api.get<DirectMessage[]>(`/direct-messages?limit=${limit}&offset=${offset}`);
   return data;
 }
 

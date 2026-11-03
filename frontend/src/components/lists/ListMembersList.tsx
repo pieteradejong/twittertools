@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 import { ProfileLinkWithOptions } from '../common/ProfileLink';
 import { LoadingState, EmptyState, ErrorState } from '../common';
 
@@ -31,8 +31,8 @@ interface ListMembersResponse {
 }
 
 async function fetchListMembers(listId: string, limit: number = 100, offset: number = 0) {
-  const { data } = await axios.get<ListMembersResponse>(
-    `http://localhost:8000/api/lists/${listId}/members?limit=${limit}&offset=${offset}`
+  const { data } = await api.get<ListMembersResponse>(
+    `/lists/${listId}/members?limit=${limit}&offset=${offset}`
   );
   return data;
 }

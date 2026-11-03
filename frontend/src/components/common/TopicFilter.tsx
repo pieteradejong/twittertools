@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 
 interface Topic {
   topic: string;
@@ -67,7 +67,7 @@ export function TopicFilter({
   const { data: topicOverview } = useQuery<TopicOverview>({
     queryKey: ['topic-overview'],
     queryFn: async () => {
-      const { data } = await axios.get('http://localhost:8000/api/topics/overview');
+      const { data } = await api.get('/topics/overview');
       return data;
     },
     staleTime: 5 * 60 * 1000, // Cache for 5 minutes
@@ -77,7 +77,7 @@ export function TopicFilter({
   const { mutate: filterData, isPending: isFiltering } = useMutation({
     mutationFn: async (filterConfig: FilterState) => {
       if (filterConfig.mode === 'search' && filterConfig.searchQuery.trim()) {
-        const { data } = await axios.get('http://localhost:8000/api/topics/search', {
+        const { data } = await api.get('/topics/search', {
           params: {
             query: filterConfig.searchQuery.trim(),
             data_source: dataSource,
@@ -86,7 +86,7 @@ export function TopicFilter({
         });
         return data.results;
       } else if (filterConfig.mode === 'topic' && filterConfig.selectedTopics.length > 0) {
-        const { data } = await axios.post('http://localhost:8000/api/topics/filter', {
+        const { data } = await api.post('/topics/filter', {
           data_source: dataSource,
           topics: filterConfig.selectedTopics,
           exclude_topics: filterConfig.excludeTopics,
@@ -114,7 +114,7 @@ export function TopicFilter({
   // Analyze data source mutation
   const { mutate: analyzeDataSource, isPending: isAnalyzing } = useMutation({
     mutationFn: async () => {
-      const { data } = await axios.get(`http://localhost:8000/api/topics/analyze/${dataSource}`, {
+      const { data } = await api.get(`/topics/analyze/${dataSource}`, {
         params: { limit: 200 }
       });
       return data;
@@ -128,7 +128,7 @@ export function TopicFilter({
   // Add custom topic mutation
   const { mutate: addCustomTopic, isPending: isAddingTopic } = useMutation({
     mutationFn: async (topic: { name: string; phrases: string[] }) => {
-      const { data } = await axios.post('http://localhost:8000/api/topics/add-custom', {
+      const { data } = await api.post('/topics/add-custom', {
         topic_name: topic.name,
         seed_phrases: topic.phrases.filter(p => p.trim())
       });

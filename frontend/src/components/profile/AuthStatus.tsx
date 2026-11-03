@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 
 interface AuthStatus {
   is_authenticated: boolean;
@@ -11,7 +11,7 @@ interface AuthStatus {
 }
 
 async function fetchAuthStatus() {
-  const { data } = await axios.get<AuthStatus>('http://localhost:8000/api/test-auth');
+  const { data } = await api.get<AuthStatus>('/test-auth');
   return data;
 }
 

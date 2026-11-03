@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 
 interface ProfileStats {
   users: {
@@ -30,12 +30,12 @@ interface EnrichmentResult {
 }
 
 async function fetchProfileStats(): Promise<ProfileStats> {
-  const { data } = await axios.get('http://localhost:8000/api/profiles/stats');
+  const { data } = await api.get('/profiles/stats');
   return data;
 }
 
 async function enrichProfiles(limit: number): Promise<EnrichmentResult> {
-  const { data } = await axios.post(`http://localhost:8000/api/profiles/enrich?limit=${limit}`);
+  const { data } = await api.post(`/profiles/enrich?limit=${limit}`);
   return data;
 }
 

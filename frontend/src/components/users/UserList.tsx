@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 
 interface User {
   user_id: string;
@@ -16,7 +16,7 @@ interface UserListProps {
 async function fetchUsers(type: string, page: number = 0) {
   const limit = 20;
   const offset = page * limit;
-  const { data } = await axios.get<User[]>(`http://localhost:8000/api/${type}?limit=${limit}&offset=${offset}`);
+  const { data } = await api.get<User[]>(`/${type}?limit=${limit}&offset=${offset}`);
   return data;
 }
 

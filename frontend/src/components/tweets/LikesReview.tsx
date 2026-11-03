@@ -1,11 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
+import { api } from '../../api';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LoadingState } from '../common/LoadingState';
 import { ErrorState } from '../common/ErrorState';
 
-const API = 'http://localhost:8000/api/likes-review';
+const API = '/likes-review';
 
 // ---------- types (mirror src/likes_review.py) ----------
 interface LikeItem {
@@ -214,7 +215,7 @@ export function LikesReview({ isActive }: { isActive: boolean }) {
 
   const itemsQuery = useQuery({
     queryKey: ['likes-review', 'items', effective, page],
-    queryFn: async () => (await axios.get<ItemsResponse>(`${API}/items?${toParams(effective, { limit: PAGE_SIZE, offset: page * PAGE_SIZE })}`)).data,
+    queryFn: async () => (await api.get<ItemsResponse>(`${API}/items?${toParams(effective, { limit: PAGE_SIZE, offset: page * PAGE_SIZE })}`)).data,
     enabled: isActive,
     staleTime: 5 * 60 * 1000,
     placeholderData: (prev) => prev,
@@ -222,14 +223,14 @@ export function LikesReview({ isActive }: { isActive: boolean }) {
 
   const summaryQuery = useQuery({
     queryKey: ['likes-review', 'summary', effective],
-    queryFn: async () => (await axios.get<Summary>(`${API}/summary?${toParams(effective)}`)).data,
+    queryFn: async () => (await api.get<Summary>(`${API}/summary?${toParams(effective)}`)).data,
     enabled: isActive,
     staleTime: 5 * 60 * 1000,
     placeholderData: (prev) => prev,
   });
 
   const retag = useMutation({
-    mutationFn: async () => (await axios.post(`${API}/tag-topics`)).data,
+    mutationFn: async () => (await api.post(`${API}/tag-topics`)).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['likes-review'] }),
   });
 

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
+import { api } from '../../api';
 import { useState } from 'react';
 import { TweetListBase, type TweetData } from './TweetListBase';
 
@@ -15,13 +15,13 @@ export function SimpleTweetList({ isActive, type }: SimpleTweetListProps) {
   const fetcher = async ({ pageParam = 0 }) => {
     const offset = pageParam * limit;
     if (type === 'likes') {
-      const { data } = await axios.get<TweetData[]>(`http://localhost:8000/api/likes?limit=${limit}&offset=${offset}`);
+      const { data } = await api.get<TweetData[]>(`/likes?limit=${limit}&offset=${offset}`);
       return data.filter((tweet: TweetData & { status?: string }) => tweet.status === undefined || tweet.status === 'published');
     } else if (type === 'bookmarks') {
-      const { data } = await axios.get<TweetData[]>(`http://localhost:8000/api/bookmarks?limit=${limit}&offset=${offset}`);
+      const { data } = await api.get<TweetData[]>(`/bookmarks?limit=${limit}&offset=${offset}`);
       return data.filter((tweet: TweetData & { status?: string }) => tweet.status === undefined || tweet.status === 'published');
     } else {
-      const { data } = await axios.get<TweetData[]>(`http://localhost:8000/api/tweets/zero-engagement?limit=${limit}&offset=${offset}`);
+      const { data } = await api.get<TweetData[]>(`/tweets/zero-engagement?limit=${limit}&offset=${offset}`);
       return data.filter((tweet: TweetData & { status?: string }) => tweet.status === undefined || tweet.status === 'published');
     }
   };
