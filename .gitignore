@@ -1,6 +1,11 @@
 # Custom:
 private.py
 *.json
+# ...except the frontend's build manifests, so a clone can build it. Anchored, so
+# no other JSON (credentials, caches, captures) is ever let through.
+!/frontend/package.json
+!/frontend/package-lock.json
+!/frontend/tsconfig*.json
 twitter-personal-archive/
 twitter-archive-*/
 twitter-archive*.zip
