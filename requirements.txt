@@ -14,7 +14,8 @@ colorama==0.4.6  # For colored terminal output
 beautifulsoup4==4.13.4  # For web scraping
 
 # Semantic classification dependencies
-sentence-transformers==4.1.0
-scikit-learn==1.7.0
-numpy==1.26.4
-torch==2.2.1
+sentence-transformers==5.7.0
+scikit-learn==1.9.1
+numpy==2.5.4
+torch==2.15.0
+scipy==1.18.1  # pinned: 1.15.3 would not load on macOS 27 (__thread_bss)
