@@ -12,7 +12,7 @@
   "dependencies": {
     "@headlessui/react": "2.2.4",
     "@tanstack/react-query": "5.77.0",
-    "axios": "1.9.0",
+    "axios": "1.21.0",
     "react": "19.1.0",
     "react-dom": "19.1.0"
   },
@@ -27,10 +27,14 @@
     "eslint-plugin-react-hooks": "5.2.0",
     "eslint-plugin-react-refresh": "0.4.20",
     "globals": "16.1.0",
-    "postcss": "8.5.4",
+    "postcss": "8.5.32",
     "tailwindcss": "4.1.8",
     "typescript": "5.8.3",
     "typescript-eslint": "8.32.1",
-    "vite": "6.3.5"
+    "vite": "6.4.5"
+  },
+  "overrides": {
+    "brace-expansion@^1": "1.1.21",
+    "brace-expansion@^2": "2.1.7"
   }
 }
