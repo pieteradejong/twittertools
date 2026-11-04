@@ -98,10 +98,10 @@ fi
 # Install/upgrade pip and requirements
 echo -e "${YELLOW}Upgrading pip and installing requirements...${NC}"
 python -m pip install --upgrade pip
-if [ -f "requirements.txt" ]; then
-    pip install -r requirements.txt
+if [ -f "requirements-dev.txt" ]; then
+    pip install -r requirements-dev.txt
 else
-    echo -e "${RED}requirements.txt not found. Please create one with your dependencies.${NC}"
+    echo -e "${RED}requirements-dev.txt not found. Please create one with your dependencies.${NC}"
     exit 1
 fi
 

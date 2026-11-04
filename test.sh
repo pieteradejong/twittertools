@@ -33,7 +33,7 @@ if [[ ! -x "$PY" ]]; then
 fi
 
 if ! "$PY" -c "import pytest" 2>/dev/null; then
-  echo "error: pytest not installed in $VENV. Run: $VENV/bin/pip install -r requirements.txt" >&2
+  echo "error: pytest not installed in $VENV. Run: $VENV/bin/pip install -r requirements-dev.txt" >&2
   exit 1
 fi
 
