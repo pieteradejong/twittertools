@@ -1,5 +1,9 @@
 # Topic Analysis System Guide
 
+> **Superseded.** This describes the 2025 fixed-list MiniLM classifier, which needs the torch/scipy
+> stack that doesn't import on macOS 27. Topics are now discovered by `src.topics` (`DECISIONS.md` 30,
+> `SEARCH.md`); topics in own tweets: `TOPICS.md`. Kept for reference.
+
 ## Overview
 
 The Topic Analysis System provides comprehensive, modular functionality for analyzing and filtering Twitter content by semantic topics. It can classify tweets, likes, replies, and other Twitter data into topics like "technology", "politics", "miami", etc., and allows for advanced filtering and search capabilities.
